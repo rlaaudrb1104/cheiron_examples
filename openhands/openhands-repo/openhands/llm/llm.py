@@ -74,6 +74,8 @@ FUNCTION_CALLING_SUPPORTED_MODELS = [
     'gemini-2.5-pro',
     'gemini-2.5-preview',
     'gpt-4.1',
+    'gpt-5',
+    'gpt-5.5',
 ]
 
 REASONING_EFFORT_SUPPORTED_MODELS = [
