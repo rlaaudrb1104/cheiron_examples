@@ -1,0 +1,19 @@
+[core]
+workspace_base = "" # path to the workspace, pass files to the agent
+cache_dir = ""
+file_store_path = ""
+save_trajectory_path = ""
+
+run_as_openhands = false # use root in sandbox since we are using rootless, otherwise set sandbox.user_id
+
+[llm]
+model = ""
+# api_key = "" # use environment LLM_API_KEY instead for security
+max_output_tokens = 2048
+
+[sandbox]
+# user_id = 1000
+runtime_container_image = "ghcr.io/all-hands-ai/runtime:0.33-nikolaik"
+docker_runtime_kwargs = {auto_remove = true, cpuset_cpus = "16-17", mem_limit = "12g"}
+runtime_startup_env_vars = {HTTP_PROXY = "http://172.17.0.2:3128", HTTPS_PROXY = "http://172.17.0.2:3128", NO_PROXY = "host.docker.internal,172.17.0.1,localhost,127.0.0.1", http_proxy = "http://172.17.0.2:3128", https_proxy = "http://172.17.0.2:3128", no_proxy = "host.docker.internal,172.17.0.1,localhost,127.0.0.1"}
+runtime_binding_address = "127.0.0.1"

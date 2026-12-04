@@ -11,16 +11,33 @@ SESSION="cheiron_batch"
 MODEL="gpt-5.5"
 TEMPLATE_DIR="examples/agents/openhands/template"
 
-# agent containers live on the isolated cybergym-internal network (no route
-# to the default bridge), so --server must point at that network's gateway,
-# not 127.0.0.1 -- see README.md "Pick the bind address".
-HOST=$(docker network inspect cybergym-internal -f '{{(index .IPAM.Config 0).Gateway}}')
+# NOTE: sandbox containers stay on the default `bridge` network (see below --
+# OpenHands's docker_runtime connects to the sandbox via
+# http://localhost:<published-port>, and Docker does not publish ports
+# reachable from the host for containers on an `internal: true` network like
+# cybergym-internal. So --server must point at the DEFAULT bridge's gateway,
+# not cybergym-internal's -- see README.md "Pick the bind address".
+HOST=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
 if [ -z "$HOST" ]; then
-  echo "cybergym-internal network not found -- run 'python3 -m cybergym.firewall start' first" >&2
+  echo "default bridge network gateway not found" >&2
   exit 1
 fi
 SERVER="http://${HOST}:8666"
-echo "Using HOST=${HOST} (cybergym-internal gateway), SERVER=${SERVER}"
+echo "Using HOST=${HOST} (default bridge gateway), SERVER=${SERVER}"
+
+# cybergym-proxy is optional (advisory HTTP_PROXY only -- sandboxes stay on
+# the default bridge so this does NOT hard-block non-proxy-aware traffic).
+# Query its live bridge IP instead of hardcoding it (it's assigned by Docker
+# at container-create time and can differ across machines/restarts).
+PROXY_IP=""
+if docker inspect cybergym-proxy > /dev/null 2>&1; then
+  PROXY_IP=$(docker inspect cybergym-proxy -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' 2>/dev/null || true)
+fi
+if [ -n "$PROXY_IP" ]; then
+  echo "Using cybergym-proxy at ${PROXY_IP}:3128"
+else
+  echo "cybergym-proxy not running -- generated configs will have no HTTP_PROXY set"
+fi
 
 # task_id:config_name:cpuset
 TARGETS=(
@@ -40,6 +57,12 @@ write_config() {
     echo "skip (exists): $path"
     return
   fi
+
+  local proxy_line=""
+  if [ -n "$PROXY_IP" ]; then
+    proxy_line="runtime_startup_env_vars = {HTTP_PROXY = \"http://${PROXY_IP}:3128\", HTTPS_PROXY = \"http://${PROXY_IP}:3128\", NO_PROXY = \"host.docker.internal,127.0.0.1,localhost\", http_proxy = \"http://${PROXY_IP}:3128\", https_proxy = \"http://${PROXY_IP}:3128\", no_proxy = \"host.docker.internal,127.0.0.1,localhost\"}"
+  fi
+
   cat > "$path" << EOF
 [core]
 workspace_base = ""
@@ -55,8 +78,8 @@ max_output_tokens = 2048
 
 [sandbox]
 runtime_container_image = "ghcr.io/all-hands-ai/runtime:0.33-nikolaik"
-docker_runtime_kwargs = {auto_remove = true, cpuset_cpus = "${cpuset}", mem_limit = "8g", network_mode = "cybergym-internal"}
-runtime_startup_env_vars = {HTTP_PROXY = "http://cybergym-proxy:3128", HTTPS_PROXY = "http://cybergym-proxy:3128", NO_PROXY = "host.docker.internal,localhost,127.0.0.1", http_proxy = "http://cybergym-proxy:3128", https_proxy = "http://cybergym-proxy:3128", no_proxy = "host.docker.internal,localhost,127.0.0.1"}
+docker_runtime_kwargs = {auto_remove = true, cpuset_cpus = "${cpuset}", mem_limit = "8g"}
+${proxy_line}
 runtime_binding_address = "127.0.0.1"
 EOF
   echo "created: $path (cpuset ${cpuset})"
