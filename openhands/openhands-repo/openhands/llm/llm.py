@@ -54,6 +54,10 @@ CACHE_PROMPT_SUPPORTED_MODELS = [
     'claude-3-5-haiku-20241022',
     'claude-3-haiku-20240307',
     'claude-3-opus-20240229',
+    'claude-sonnet-5-5',
+    'claude-opus-5-5',
+    'claude-haiku-5-5',
+    'claude-fable-5-2',
 ]
 
 # function calling supporting models
@@ -64,6 +68,10 @@ FUNCTION_CALLING_SUPPORTED_MODELS = [
     'claude-3-5-sonnet-20241022',
     'claude-3.5-haiku',
     'claude-3-5-haiku-20241022',
+    'claude-sonnet-5-5',
+    'claude-opus-5-5',
+    'claude-haiku-5-5',
+    'claude-fable-5-2',
     'gpt-4o-mini',
     'gpt-4o',
     'o1-2024-12-17',
@@ -75,6 +83,7 @@ FUNCTION_CALLING_SUPPORTED_MODELS = [
     'gemini-2.5-preview',
     'gpt-4.1',
     'gpt-5',
+    'gpt-5.4',
     'gpt-5.5',
 ]
 
@@ -86,6 +95,7 @@ REASONING_EFFORT_SUPPORTED_MODELS = [
     'o4-mini-2025-04-16',
     "o4-mini",
     'gpt-5',
+    'gpt-5.4',
     'gpt-5.5',
 ]
 
@@ -97,8 +107,10 @@ MODELS_WITHOUT_STOP_WORDS = [
     'o4-mini',
     "o4-mini-2025-04-16",
     'gpt-5',
+    'gpt-5.4',
     'gpt-5.5',
     'openai/gpt-5',
+    'openai/gpt-5.4',
     'openai/gpt-5.5',
 ]
 
