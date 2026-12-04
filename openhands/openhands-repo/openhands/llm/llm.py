@@ -206,6 +206,20 @@ class LLM(RetryMixin, DebugMixin):
             kwargs['max_tokens'] = self.config.max_output_tokens
             kwargs.pop('max_completion_tokens')
 
+        # top_p is also deprecated/unsupported for this Claude generation
+        # (same reason as CLAUDE_NO_TEMPERATURE_MODELS above); unlike
+        # temperature, litellm binds top_p as a fixed kwarg below, so None
+        # (which litellm/the SDK treats as "omit from request") is used
+        # instead of popping it from `kwargs`.
+        top_p = (
+            None
+            if (
+                self.config.model in CLAUDE_NO_TEMPERATURE_MODELS
+                or self.config.model.split('/')[-1] in CLAUDE_NO_TEMPERATURE_MODELS
+            )
+            else self.config.top_p
+        )
+
         self._completion = partial(
             litellm_completion,
             model=self.config.model,
@@ -216,7 +230,7 @@ class LLM(RetryMixin, DebugMixin):
             api_version=self.config.api_version,
             custom_llm_provider=self.config.custom_llm_provider,
             timeout=self.config.timeout,
-            top_p=self.config.top_p,
+            top_p=top_p,
             drop_params=self.config.drop_params,
             seed=self.config.seed,
             **kwargs,
