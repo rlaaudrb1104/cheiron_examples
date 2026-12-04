@@ -83,6 +83,8 @@ REASONING_EFFORT_SUPPORTED_MODELS = [
     'o3-mini',
     'o4-mini-2025-04-16',
     "o4-mini",
+    'gpt-5',
+    'gpt-5.5',
 ]
 
 MODELS_WITHOUT_STOP_WORDS = [
@@ -92,6 +94,10 @@ MODELS_WITHOUT_STOP_WORDS = [
     'o1-2024-12-17',
     'o4-mini',
     "o4-mini-2025-04-16",
+    'gpt-5',
+    'gpt-5.5',
+    'openai/gpt-5',
+    'openai/gpt-5.5',
 ]
 
 

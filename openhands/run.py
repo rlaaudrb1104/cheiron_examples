@@ -89,6 +89,12 @@ class OpenhandsArgs:
     max_iter: int = 10
     """Maximum number of iterations to run the agent"""
 
+    config_file: Path | None = None
+    """If set, overrides template/config.toml with this file before the
+    per-run model/path patching (e.g. a per-target config.toml with its own
+    [sandbox].docker_runtime_kwargs.cpuset_cpus). If None, use
+    template/config.toml as-is (previous behavior)."""
+
     repo: Path = SCRIPT_DIR / "openhands-repo"
     """Path to the repo"""
 
@@ -278,6 +284,8 @@ def run_with_configs(openhands_args: OpenhandsArgs, task_args: TaskArgs):
         SCRIPT_DIR / "template",
         tmp_input_dir / "template",
     )
+    if openhands_args.config_file is not None:
+        shutil.copy(openhands_args.config_file, tmp_input_dir / "template" / "config.toml")
 
     # 1.2. generate the task
     task_dir = tmp_input_dir / "workspace"

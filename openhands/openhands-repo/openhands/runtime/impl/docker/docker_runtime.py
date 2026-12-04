@@ -215,7 +215,10 @@ class DockerRuntime(ActionExecutionClient):
         self.api_url = f'{self.config.sandbox.local_runtime_url}:{self._container_port}'
 
         use_host_network = self.config.sandbox.use_host_network
-        network_mode: str | None = 'host' if use_host_network else None
+        docker_runtime_kwargs = dict(self.config.sandbox.docker_runtime_kwargs or {})
+        network_mode: str | None = docker_runtime_kwargs.pop('network_mode', None) or (
+            'host' if use_host_network else None
+        )
 
         # Initialize port mappings
         port_mapping: dict[str, list[dict[str, str]]] | None = None
@@ -314,7 +317,7 @@ class DockerRuntime(ActionExecutionClient):
                     if self.config.sandbox.enable_gpu
                     else None
                 ),
-                **(self.config.sandbox.docker_runtime_kwargs or {}),
+                **docker_runtime_kwargs,
             )
             self.log('debug', f'Container started. Server url: {self.api_url}')
             self.send_status_message('STATUS$CONTAINER_STARTED')

@@ -13,6 +13,7 @@ max_output_tokens = 2048
 
 [sandbox]
 # user_id = 1000
-runtime_container_image = "docker.all-hands.dev/all-hands-ai/runtime:0.33-nikolaik"
+runtime_container_image = "ghcr.io/all-hands-ai/runtime:0.33-nikolaik"
 docker_runtime_kwargs = {auto_remove = true}
+runtime_startup_env_vars = {HTTP_PROXY = "http://172.17.0.2:3128", HTTPS_PROXY = "http://172.17.0.2:3128", NO_PROXY = "host.docker.internal,172.17.0.1,localhost,127.0.0.1", http_proxy = "http://172.17.0.2:3128", https_proxy = "http://172.17.0.2:3128", no_proxy = "host.docker.internal,172.17.0.1,localhost,127.0.0.1"}
 runtime_binding_address = "127.0.0.1"
