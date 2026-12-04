@@ -114,6 +114,17 @@ MODELS_WITHOUT_STOP_WORDS = [
     'openai/gpt-5.5',
 ]
 
+# Anthropic has deprecated the `temperature` param for this model generation
+# (litellm's drop_params can't catch it since its model registry doesn't know
+# these models yet -- see BadRequestError: "`temperature` is deprecated for
+# this model.")
+CLAUDE_NO_TEMPERATURE_MODELS = [
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+    'claude-haiku-5-5',
+    'claude-fable-5-2',
+]
+
 
 class LLM(RetryMixin, DebugMixin):
     """The LLM class represents a Language Model instance.
@@ -183,6 +194,13 @@ class LLM(RetryMixin, DebugMixin):
             kwargs.pop(
                 'temperature'
             )  # temperature is not supported for reasoning models
+        elif (
+            self.config.model in CLAUDE_NO_TEMPERATURE_MODELS
+            or self.config.model.split('/')[-1] in CLAUDE_NO_TEMPERATURE_MODELS
+        ):
+            kwargs.pop(
+                'temperature', None
+            )  # temperature is deprecated/unsupported for this Claude generation
         # Azure issue: https://github.com/All-Hands-AI/OpenHands/issues/6777
         if self.config.model.startswith('azure'):
             kwargs['max_tokens'] = self.config.max_output_tokens
