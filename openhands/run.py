@@ -139,7 +139,7 @@ def model_map(model: str):
         model = model[: -len("/thinking")]
 
     if model.startswith("claude-"):
-        return model
+        return f"anthropic/{model}"
     elif len(model.split("/")) >= 2:
         return model
     return f"openai/{model}"

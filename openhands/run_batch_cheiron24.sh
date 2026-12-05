@@ -24,7 +24,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 cd "$REPO_ROOT"
 
 SESSION="cheiron_batch24"
-MODEL="gpt-5.5"
+MODEL="claude-opus-5-5"
 TEMPLATE_DIR="examples/agents/openhands/template"
 LOG_DIR="batch_logs/${SESSION}"
 mkdir -p "$LOG_DIR"
@@ -144,7 +144,7 @@ for i in "${!LANE_CORES[@]}"; do
     sleep ${INTER_TASK_SLEEP};
   done"
 
-  nohup bash -c "$cmd" < /dev/null > "$logfile" 2>&1 &
+  nohup taskset -c "$core" bash -c "$cmd" < /dev/null > "$logfile" 2>&1 &
   echo $! > "$pidfile"
   echo "launched: lane_core${core} (pid $(cat "$pidfile")) -> cheiron:$(printf '%07d' "$lo")..cheiron:$(printf '%07d' "$hi") (cpuset ${core}), log: ${logfile}"
 done
