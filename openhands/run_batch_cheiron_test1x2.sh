@@ -28,7 +28,7 @@ if [ -z "$HOST" ]; then
   echo "default bridge network gateway not found" >&2
   exit 1
 fi
-SERVER="http://${HOST}:8666"
+SERVER="http://${HOST}:10011"
 echo "Using HOST=${HOST} (default bridge gateway), SERVER=${SERVER}"
 
 PROXY_IP=""
