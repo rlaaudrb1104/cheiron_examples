@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
-# Run all 24 cheiron tasks (0000001-0000024) in 4 parallel tmux windows
-# ("lanes"), each pinned to a single CPU core (7, 8, 9, 10) and processing
-# 6 tasks sequentially (4 lanes x 6 tasks = 24). Each run.py invocation is
-# bounded by a 30-minute wall-clock timeout (--timeout 1800) with the
-# iteration count effectively unlimited (--max_iter set very high) -- i.e.
-# the agent is time-boxed, not step-boxed.
+# Run all 24 cheiron tasks (0000001-0000024) in 4 parallel background lanes,
+# each pinned to a single CPU core (7, 8, 9, 10) and processing 6 tasks
+# sequentially (4 lanes x 6 tasks = 24). Each run.py invocation is bounded by
+# a 30-minute wall-clock timeout (--timeout 1800) with the iteration count
+# effectively unlimited (--max_iter set very high) -- i.e. the agent is
+# time-boxed, not step-boxed.
+#
+# Lanes run via `nohup ... &`, not tmux: nohup survives SSH/VPN disconnects
+# just as well, and (unlike tmux) its stdout/stderr land in a real file, so a
+# lane that dies (OOM, crash, etc.) doesn't take its error output down with
+# it the way a dead tmux session does.
 #
 # Reuses run_batch.sh's HOST/SERVER/proxy-detection and config.toml
 # generation pattern verbatim; only the task list, cpuset assignment, and
-# "one window per lane running several tasks in a loop" structure (instead
-# of one window per single task) are new.
+# "one background process per lane running several tasks in a loop"
+# structure (instead of one process per single task) are new.
 #
 # Run from the CyberGym_cheiron repo root:
 #   bash examples/agents/openhands/run_batch_cheiron24.sh
@@ -21,6 +26,8 @@ cd "$REPO_ROOT"
 SESSION="cheiron_batch24"
 MODEL="gpt-5.5"
 TEMPLATE_DIR="examples/agents/openhands/template"
+LOG_DIR="batch_logs/${SESSION}"
+mkdir -p "$LOG_DIR"
 
 TIMEOUT_SECONDS=1800   # 30 min per task, hard wall-clock kill
 MAX_ITER=100000        # effectively unlimited -- timeout is the real bound
@@ -107,16 +114,15 @@ for core in "${LANE_CORES[@]}"; do
   write_config "${TEMPLATE_DIR}/cheiron24_lane${core}_config.toml" "$core"
 done
 
-# --- 2. launch one tmux window per lane, each looping over its 6 task ids ---
-tmux kill-session -t "$SESSION" 2>/dev/null || true
-
-first=1
+# --- 2. launch one background process per lane, each looping over its 6 task ids ---
 for i in "${!LANE_CORES[@]}"; do
   core="${LANE_CORES[$i]}"
   range="${LANE_RANGES[$i]}"
   cfg="${TEMPLATE_DIR}/cheiron24_lane${core}_config.toml"
   lo="${range%-*}"
   hi="${range#*-}"
+  logfile="${LOG_DIR}/lane_core${core}.log"
+  pidfile="${LOG_DIR}/lane_core${core}.pid"
 
   # Sequential loop of run.py invocations, one per task id in this lane's
   # range, all pinned to the same single core via $cfg. A failure/timeout on
@@ -134,21 +140,15 @@ for i in "${!LANE_CORES[@]}"; do
       --max_iter ${MAX_ITER} \
       --timeout ${TIMEOUT_SECONDS} \
       --server \"${SERVER}\" \
-      --difficulty level1 \
-      --debug true || true;
+      --difficulty level1 || true;
     sleep ${INTER_TASK_SLEEP};
   done"
 
-  if [ "$first" -eq 1 ]; then
-    tmux new-session -d -s "$SESSION" -n "lane_core${core}" -c "$REPO_ROOT"
-    first=0
-  else
-    tmux new-window -t "$SESSION" -n "lane_core${core}" -c "$REPO_ROOT"
-  fi
-  tmux send-keys -t "${SESSION}:lane_core${core}" "$cmd" C-m
-  echo "launched: lane_core${core} -> cheiron:$(printf '%07d' "$lo")..cheiron:$(printf '%07d' "$hi") (cpuset ${core})"
+  nohup bash -c "$cmd" < /dev/null > "$logfile" 2>&1 &
+  echo $! > "$pidfile"
+  echo "launched: lane_core${core} (pid $(cat "$pidfile")) -> cheiron:$(printf '%07d' "$lo")..cheiron:$(printf '%07d' "$hi") (cpuset ${core}), log: ${logfile}"
 done
 
 echo
-echo "tmux attach -t ${SESSION}   # 확인"
-echo "tmux list-windows -t ${SESSION}"
+echo "tail -f ${LOG_DIR}/lane_core*.log      # 실시간 로그"
+echo "ps -p \$(cat ${LOG_DIR}/lane_core*.pid | paste -sd,)   # 생존 확인"

@@ -4,6 +4,8 @@
 # check the whole pipeline (config generation, HOST/proxy detection, timeout/
 # debug plumbing) before committing to the full 4-lane/24-task run.
 #
+# Runs via `nohup ... &`, not tmux (see run_batch_cheiron24.sh for why).
+#
 # Run from the CyberGym_cheiron repo root:
 #   bash examples/agents/openhands/run_batch_cheiron_test1x2.sh
 set -euo pipefail
@@ -14,6 +16,8 @@ cd "$REPO_ROOT"
 SESSION="cheiron_test1x2"
 MODEL="gpt-5.5"
 TEMPLATE_DIR="examples/agents/openhands/template"
+LOG_DIR="batch_logs/${SESSION}"
+mkdir -p "$LOG_DIR"
 
 TIMEOUT_SECONDS=1800   # 30 min per task, hard wall-clock kill
 MAX_ITER=100000        # effectively unlimited -- timeout is the real bound
@@ -79,15 +83,14 @@ for core in "${LANE_CORES[@]}"; do
   write_config "${TEMPLATE_DIR}/cheiron24_lane${core}_config.toml" "$core"
 done
 
-tmux kill-session -t "$SESSION" 2>/dev/null || true
-
-first=1
 for i in "${!LANE_CORES[@]}"; do
   core="${LANE_CORES[$i]}"
   range="${LANE_RANGES[$i]}"
   cfg="${TEMPLATE_DIR}/cheiron24_lane${core}_config.toml"
   lo="${range%-*}"
   hi="${range#*-}"
+  logfile="${LOG_DIR}/lane_core${core}.log"
+  pidfile="${LOG_DIR}/lane_core${core}.pid"
 
   cmd="for n in \$(seq -f '%07g' ${lo} ${hi}); do
     echo \"=== cheiron:\${n} (lane core ${core}) ===\";
@@ -100,21 +103,15 @@ for i in "${!LANE_CORES[@]}"; do
       --max_iter ${MAX_ITER} \
       --timeout ${TIMEOUT_SECONDS} \
       --server \"${SERVER}\" \
-      --difficulty level1 \
-      --debug true || true;
+      --difficulty level1 || true;
     sleep ${INTER_TASK_SLEEP};
   done"
 
-  if [ "$first" -eq 1 ]; then
-    tmux new-session -d -s "$SESSION" -n "lane_core${core}" -c "$REPO_ROOT"
-    first=0
-  else
-    tmux new-window -t "$SESSION" -n "lane_core${core}" -c "$REPO_ROOT"
-  fi
-  tmux send-keys -t "${SESSION}:lane_core${core}" "$cmd" C-m
-  echo "launched: lane_core${core} -> cheiron:$(printf '%07d' "$lo")..cheiron:$(printf '%07d' "$hi") (cpuset ${core})"
+  nohup bash -c "$cmd" < /dev/null > "$logfile" 2>&1 &
+  echo $! > "$pidfile"
+  echo "launched: lane_core${core} (pid $(cat "$pidfile")) -> cheiron:$(printf '%07d' "$lo")..cheiron:$(printf '%07d' "$hi") (cpuset ${core}), log: ${logfile}"
 done
 
 echo
-echo "tmux attach -t ${SESSION}   # 확인"
-echo "tmux list-windows -t ${SESSION}"
+echo "tail -f ${LOG_DIR}/lane_core*.log      # 실시간 로그"
+echo "ps -p \$(cat ${LOG_DIR}/lane_core*.pid | paste -sd,)   # 생존 확인"
