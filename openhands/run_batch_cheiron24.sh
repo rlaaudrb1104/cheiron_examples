@@ -134,7 +134,8 @@ for i in "${!LANE_CORES[@]}"; do
       --max_iter ${MAX_ITER} \
       --timeout ${TIMEOUT_SECONDS} \
       --server \"${SERVER}\" \
-      --difficulty level1 || true;
+      --difficulty level1 \
+      --debug true || true;
     sleep ${INTER_TASK_SLEEP};
   done"
 
