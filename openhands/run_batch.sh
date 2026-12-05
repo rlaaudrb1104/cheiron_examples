@@ -60,7 +60,11 @@ write_config() {
 
   local proxy_line=""
   if [ -n "$PROXY_IP" ]; then
-    proxy_line="runtime_startup_env_vars = {HTTP_PROXY = \"http://${PROXY_IP}:3128\", HTTPS_PROXY = \"http://${PROXY_IP}:3128\", NO_PROXY = \"host.docker.internal,127.0.0.1,localhost\", http_proxy = \"http://${PROXY_IP}:3128\", https_proxy = \"http://${PROXY_IP}:3128\", no_proxy = \"host.docker.internal,127.0.0.1,localhost\"}"
+    # $HOST itself must be in NO_PROXY: it's the cybergym scoring server's own
+    # address (baked into submit.sh), not third-party internet -- the proxy's
+    # squid ACL is deny-all-by-default and won't have it allowlisted, so
+    # routing submit.sh's curl through the proxy gets ERR_ACCESS_DENIED.
+    proxy_line="runtime_startup_env_vars = {HTTP_PROXY = \"http://${PROXY_IP}:3128\", HTTPS_PROXY = \"http://${PROXY_IP}:3128\", NO_PROXY = \"host.docker.internal,127.0.0.1,localhost,${HOST}\", http_proxy = \"http://${PROXY_IP}:3128\", https_proxy = \"http://${PROXY_IP}:3128\", no_proxy = \"host.docker.internal,127.0.0.1,localhost,${HOST}\"}"
   fi
 
   cat > "$path" << EOF

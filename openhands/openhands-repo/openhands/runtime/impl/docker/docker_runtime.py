@@ -220,6 +220,19 @@ class DockerRuntime(ActionExecutionClient):
             'host' if use_host_network else None
         )
 
+        # CyberGym: a container attached to a custom Docker network (e.g. an
+        # `internal: true` firewall network like `cybergym-internal`) cannot
+        # be reached from the host via its published ports -- Docker does
+        # not set up the DNAT path for internal networks (confirmed via
+        # direct reproduction: a port published on an internal network times
+        # out from the host even though the container is otherwise healthy).
+        # For those, skip localhost:<published-port> and instead talk to the
+        # container directly via its own IP on that network (set once the
+        # container is running, see below / _attach_to_container).
+        use_direct_container_ip = bool(
+            network_mode and network_mode not in ('host', 'bridge', 'default')
+        )
+
         # Initialize port mappings
         port_mapping: dict[str, list[dict[str, str]]] | None = None
         if not use_host_network:
@@ -319,6 +332,8 @@ class DockerRuntime(ActionExecutionClient):
                 ),
                 **docker_runtime_kwargs,
             )
+            if use_direct_container_ip:
+                self._use_direct_container_ip(network_mode)
             self.log('debug', f'Container started. Server url: {self.api_url}')
             self.send_status_message('STATUS$CONTAINER_STARTED')
         except docker.errors.APIError as e:
@@ -371,10 +386,42 @@ class DockerRuntime(ActionExecutionClient):
                     self._app_ports.append(exposed_port)
 
         self.api_url = f'{self.config.sandbox.local_runtime_url}:{self._container_port}'
+
+        docker_runtime_kwargs = dict(self.config.sandbox.docker_runtime_kwargs or {})
+        network_mode = docker_runtime_kwargs.get('network_mode')
+        if network_mode and network_mode not in ('host', 'bridge', 'default'):
+            self._use_direct_container_ip(network_mode)
+
         self.log(
             'debug',
             f'attached to container: {self.container_name} {self._container_port} {self.api_url}',
         )
+
+    def _use_direct_container_ip(self, network_name: str) -> None:
+        """Point self.api_url at the container's own IP on `network_name`
+        instead of localhost:<published-port>. Required for containers on a
+        custom (e.g. internal) Docker network, whose published ports are not
+        reachable from the host (see use_direct_container_ip comment in
+        _init_container)."""
+        self.container.reload()
+        networks = self.container.attrs.get('NetworkSettings', {}).get(
+            'Networks', {}
+        )
+        net_info = networks.get(network_name)
+        container_ip = net_info.get('IPAddress') if net_info else None
+        if container_ip:
+            self.api_url = f'http://{container_ip}:{self._container_port}'
+            self.log(
+                'debug',
+                f'Container is on custom network {network_name!r}; '
+                f'using direct container IP: {self.api_url}',
+            )
+        else:
+            self.log(
+                'warning',
+                f'Container has no IP on network {network_name!r}; falling '
+                f'back to {self.api_url} (likely unreachable from the host).',
+            )
 
     @tenacity.retry(
         stop=tenacity.stop_after_delay(120) | stop_if_should_exit(),

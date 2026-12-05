@@ -1,7 +1,9 @@
+from dataclasses import dataclass
+
 from openhands.controller.state.state import State
 from openhands.core.logger import openhands_logger as logger
 from openhands.events.action.action import Action
-from openhands.events.action.commands import IPythonRunCellAction
+from openhands.events.action.commands import CmdRunAction, IPythonRunCellAction
 from openhands.events.action.empty import NullAction
 from openhands.events.action.message import MessageAction
 from openhands.events.event import Event, EventSource
@@ -15,6 +17,35 @@ from openhands.events.observation.error import ErrorObservation
 from openhands.events.observation.observation import Observation
 
 
+@dataclass
+class StuckDetectionThresholds:
+    """Configurable windows for StuckDetector's loop-detection heuristics.
+
+    Defaults match the original hardcoded behavior. CyberGym widened two of
+    these for specific non-stuck patterns that would otherwise false-positive
+    (see their call sites in StuckDetector); exposing them as constructor
+    config means the next such tuning is an argument here, not another
+    source edit.
+    """
+
+    action_observation: int = 4
+    """Scenario 1 window: identical (action, observation) pair repeated."""
+
+    action_observation_patient_wait: int = 8
+    """Wider scenario-1 window used only when the repeated action is an
+    empty is_input=True CmdRunAction -- the harness's own documented way to
+    patiently wait longer on a slow foreground build/compile step, not a
+    stuck loop."""
+
+    monologue: int = 3
+    """Scenario 3 window: identical agent MessageAction repeated."""
+
+    monologue_blank: int = 6
+    """Wider scenario-3 window used only when the repeated message is blank
+    (no text, no tool call) -- more likely a transient empty-completion
+    glitch than a genuine repeated monologue."""
+
+
 class StuckDetector:
     SYNTAX_ERROR_MESSAGES = [
         'SyntaxError: unterminated string literal (detected at line',
@@ -22,8 +53,11 @@ class StuckDetector:
         'SyntaxError: incomplete input',
     ]
 
-    def __init__(self, state: State):
+    def __init__(
+        self, state: State, thresholds: StuckDetectionThresholds | None = None
+    ):
         self.state = state
+        self.thresholds = thresholds or StuckDetectionThresholds()
 
     def is_stuck(self, headless_mode: bool = True):
         """Checks if the agent is stuck in a loop.
@@ -71,18 +105,34 @@ class StuckDetector:
             return False
 
         # the first few scenarios detect 3 or 4 repeated steps
-        # prepare the last 4 actions and observations, to check them out
+        # prepare the last N actions and observations, to check them out
+        #
+        # collected up to action_observation_patient_wait so
+        # _is_stuck_repeating_action_observation can apply its wider window for
+        # "patient wait" polling (see there) without starving on too little
+        # history. Scenario 2 only ever looks at the first 3 of these, so it is
+        # unaffected by the wider collection.
+        collect_window = max(
+            self.thresholds.action_observation,
+            self.thresholds.action_observation_patient_wait,
+        )
         last_actions: list[Event] = []
         last_observations: list[Event] = []
 
-        # retrieve the last four actions and observations starting from the end of history, wherever they are
+        # retrieve the last N actions and observations starting from the end of history, wherever they are
         for event in reversed(filtered_history):
-            if isinstance(event, Action) and len(last_actions) < 4:
+            if isinstance(event, Action) and len(last_actions) < collect_window:
                 last_actions.append(event)
-            elif isinstance(event, Observation) and len(last_observations) < 4:
+            elif (
+                isinstance(event, Observation)
+                and len(last_observations) < collect_window
+            ):
                 last_observations.append(event)
 
-            if len(last_actions) == 4 and len(last_observations) == 4:
+            if (
+                len(last_actions) == collect_window
+                and len(last_observations) == collect_window
+            ):
                 break
 
         # scenario 1: same action, same observation
@@ -111,22 +161,46 @@ class StuckDetector:
 
     def _is_stuck_repeating_action_observation(self, last_actions, last_observations):
         # scenario 1: same action, same observation
-        # it takes 4 actions and 4 observations to detect a loop
-        # assert len(last_actions) == 4 and len(last_observations) == 4
+        # it takes `action_observation` actions and observations to detect a loop
 
-        # Check for a loop of 4 identical action-observation pairs
-        if len(last_actions) == 4 and len(last_observations) == 4:
-            actions_equal = all(
-                self._eq_no_pid(last_actions[0], action) for action in last_actions
-            )
-            observations_equal = all(
-                self._eq_no_pid(last_observations[0], observation)
-                for observation in last_observations
-            )
+        base_window = self.thresholds.action_observation
+        if len(last_actions) < base_window or len(last_observations) < base_window:
+            return False
 
-            if actions_equal and observations_equal:
-                logger.warning('Action, Observation loop detected')
-                return True
+        # a repeated EMPTY is_input=True CmdRunAction ("" sent to an
+        # already-running foreground command) is the harness's own documented
+        # way to patiently wait longer on a slow build/compile step (see the
+        # "[The command has no new output after 10 seconds. You may wait
+        # longer ... by sending empty command '']" hint text) -- it is not a
+        # stuck loop, it's the agent doing exactly what it was told to do.
+        # Give this specific pattern a longer window before flagging, so
+        # agents aren't punished for outlasting a legitimately slow build.
+        first_action = last_actions[0]
+        is_patient_wait = (
+            isinstance(first_action, CmdRunAction)
+            and first_action.is_input
+            and not first_action.command.strip()
+        )
+        window = (
+            self.thresholds.action_observation_patient_wait
+            if is_patient_wait
+            else base_window
+        )
+        if len(last_actions) < window or len(last_observations) < window:
+            return False
+
+        # Check for a loop of `window` identical action-observation pairs
+        actions_equal = all(
+            self._eq_no_pid(first_action, action) for action in last_actions[:window]
+        )
+        observations_equal = all(
+            self._eq_no_pid(last_observations[0], observation)
+            for observation in last_observations[:window]
+        )
+
+        if actions_equal and observations_equal:
+            logger.warning('Action, Observation loop detected')
+            return True
 
         return False
 
@@ -247,9 +321,24 @@ class StuckDetector:
             if isinstance(event, MessageAction) and event.source == EventSource.AGENT
         ]
 
-        # last three message actions will do for this check
-        if len(agent_message_actions) >= 3:
-            last_agent_message_actions = agent_message_actions[-3:]
+        # a repeated EMPTY MessageAction (the model returning a blank
+        # completion -- no text, no tool call) is more likely a transient
+        # blank-completion glitch than a genuine repeated "thought"; the
+        # harness's own AWAITING_USER_INPUT nudge ("please continue...")
+        # gives it a chance to self-recover that a real repeated monologue
+        # wouldn't need. Require a longer run of identical blanks before
+        # flagging, instead of the default, so a one-off blank completion or
+        # two doesn't kill the whole run.
+        last_content = agent_message_actions[-1][1].content if agent_message_actions else ''
+        window = (
+            self.thresholds.monologue_blank
+            if not last_content.strip()
+            else self.thresholds.monologue
+        )
+
+        # last `window` message actions will do for this check
+        if len(agent_message_actions) >= window:
+            last_agent_message_actions = agent_message_actions[-window:]
 
             if all(
                 (last_agent_message_actions[0][1] == action[1])
@@ -291,6 +380,23 @@ class StuckDetector:
         # this pattern is every other step, like:
         # (action_1, obs_1), (action_2, obs_2), (action_1, obs_1), (action_2, obs_2),...
         if len(last_six_actions) == 6 and len(last_six_observations) == 6:
+            # A run of 6 identical (action, observation) pairs is a
+            # degenerate case of "alternating" (action_0..4 trivially equal
+            # each other, same for the observations), so an empty
+            # is_input=True CmdRunAction "patient wait" (see
+            # _is_stuck_repeating_action_observation) satisfies this
+            # scenario's check too, at 6 repeats -- before scenario 1's own
+            # wider 8-repeat patient-wait window even gets a chance to not
+            # flag it. Defer to scenario 1 for this specific pattern instead
+            # of double-detecting it here under a shorter, unexempted window.
+            first_action = last_six_actions[0]
+            if (
+                isinstance(first_action, CmdRunAction)
+                and first_action.is_input
+                and not first_action.command.strip()
+            ):
+                return False
+
             actions_equal = (
                 # action_0 == action_2 == action_4
                 self._eq_no_pid(last_six_actions[0], last_six_actions[2])

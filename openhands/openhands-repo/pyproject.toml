@@ -14,7 +14,15 @@ packages = [
 
 [tool.poetry.dependencies]
 python = "^3.12"
-litellm = "^1.60.0"
+litellm = "1.75.9"  # bumped from ^1.60.0 (a ~2025-03 release); 1.75.9 is a
+# conservative jump that still resolves cleanly against the rest of this
+# pyproject's pins (going further, e.g. to 1.108.x, cascades into
+# opentelemetry/protobuf/python-version conflicts across unrelated
+# dependencies and needs its own dedicated upgrade pass). This mainly buys
+# litellm bugfixes/model-registry updates from the intervening months; the
+# actual Claude 5 / gpt-5 compatibility fix is in
+# openhands/llm/model_features.py, which does not depend on litellm's model
+# registry at all.
 aiohttp = ">=3.9.0,!=3.11.13"  # Pin to avoid yanked version 3.11.13
 google-generativeai = "*" # To use litellm with Gemini Pro API
 google-api-python-client = "^2.164.0" # For Google Sheets API

@@ -33,6 +33,13 @@ from openhands.llm.fn_call_converter import (
     convert_non_fncall_messages_to_fncall_messages,
 )
 from openhands.llm.metrics import Metrics
+from openhands.llm.model_features import (
+    supports_function_calling_by_default,
+    supports_prompt_cache,
+    supports_reasoning_effort,
+    supports_sampling_params,
+    supports_stop_words,
+)
 from openhands.llm.retry_mixin import RetryMixin
 
 __all__ = ['LLM']
@@ -45,85 +52,11 @@ LLM_RETRY_EXCEPTIONS: tuple[type[Exception], ...] = (
     LLMNoResponseError,
 )
 
-# cache prompt supporting models
-# remove this when we gemini and deepseek are supported
-CACHE_PROMPT_SUPPORTED_MODELS = [
-    'claude-3-7-sonnet-20250219',
-    'claude-3-5-sonnet-20241022',
-    'claude-3-5-sonnet-20240620',
-    'claude-3-5-haiku-20241022',
-    'claude-3-haiku-20240307',
-    'claude-3-opus-20240229',
-    'claude-sonnet-5-5',
-    'claude-opus-5-5',
-    'claude-haiku-5-5',
-    'claude-fable-5-2',
-]
-
-# function calling supporting models
-FUNCTION_CALLING_SUPPORTED_MODELS = [
-    'claude-3-7-sonnet-20250219',
-    'claude-3-5-sonnet',
-    'claude-3-5-sonnet-20240620',
-    'claude-3-5-sonnet-20241022',
-    'claude-3.5-haiku',
-    'claude-3-5-haiku-20241022',
-    'claude-sonnet-5-5',
-    'claude-opus-5-5',
-    'claude-haiku-5-5',
-    'claude-fable-5-2',
-    'gpt-4o-mini',
-    'gpt-4o',
-    'o1-2024-12-17',
-    'o3-mini-2025-01-31',
-    'o3-mini',
-    "o4-mini-2025-04-16",
-    "o4-mini",
-    'gemini-2.5-pro',
-    'gemini-2.5-preview',
-    'gpt-4.1',
-    'gpt-5',
-    'gpt-5.4',
-    'gpt-5.5',
-]
-
-REASONING_EFFORT_SUPPORTED_MODELS = [
-    'o1-2024-12-17',
-    'o1',
-    'o3-mini-2025-01-31',
-    'o3-mini',
-    'o4-mini-2025-04-16',
-    "o4-mini",
-    'gpt-5',
-    'gpt-5.4',
-    'gpt-5.5',
-]
-
-MODELS_WITHOUT_STOP_WORDS = [
-    'o1-mini',
-    'o1-preview',
-    'o1',
-    'o1-2024-12-17',
-    'o4-mini',
-    "o4-mini-2025-04-16",
-    'gpt-5',
-    'gpt-5.4',
-    'gpt-5.5',
-    'openai/gpt-5',
-    'openai/gpt-5.4',
-    'openai/gpt-5.5',
-]
-
-# Anthropic has deprecated the `temperature` param for this model generation
-# (litellm's drop_params can't catch it since its model registry doesn't know
-# these models yet -- see BadRequestError: "`temperature` is deprecated for
-# this model.")
-CLAUDE_NO_TEMPERATURE_MODELS = [
-    'claude-opus-5-5',
-    'claude-sonnet-5-5',
-    'claude-haiku-5-5',
-    'claude-fable-5-2',
-]
+# Model-capability lookups (prompt caching, function calling, reasoning
+# effort, stop words, sampling params) live in openhands.llm.model_features
+# as glob-pattern tables instead of hardcoded exact-match lists here, so a
+# new point release of an already-known model family doesn't need a code
+# change. See that module's docstring for why.
 
 
 class LLM(RetryMixin, DebugMixin):
@@ -186,37 +119,28 @@ class LLM(RetryMixin, DebugMixin):
             'temperature': self.config.temperature,
             'max_completion_tokens': self.config.max_output_tokens,
         }
-        if (
-            self.config.model.lower() in REASONING_EFFORT_SUPPORTED_MODELS
-            or self.config.model.split('/')[-1] in REASONING_EFFORT_SUPPORTED_MODELS
-        ):
+        if supports_reasoning_effort(self.config.model):
             kwargs['reasoning_effort'] = self.config.reasoning_effort
             kwargs.pop(
                 'temperature'
             )  # temperature is not supported for reasoning models
-        elif (
-            self.config.model in CLAUDE_NO_TEMPERATURE_MODELS
-            or self.config.model.split('/')[-1] in CLAUDE_NO_TEMPERATURE_MODELS
-        ):
+        elif not supports_sampling_params(self.config.model):
             kwargs.pop(
                 'temperature', None
-            )  # temperature is deprecated/unsupported for this Claude generation
+            )  # temperature is deprecated/unsupported for this model generation
         # Azure issue: https://github.com/All-Hands-AI/OpenHands/issues/6777
         if self.config.model.startswith('azure'):
             kwargs['max_tokens'] = self.config.max_output_tokens
             kwargs.pop('max_completion_tokens')
 
-        # top_p is also deprecated/unsupported for this Claude generation
-        # (same reason as CLAUDE_NO_TEMPERATURE_MODELS above); unlike
-        # temperature, litellm binds top_p as a fixed kwarg below, so None
-        # (which litellm/the SDK treats as "omit from request") is used
+        # top_p is also deprecated/unsupported for the same models as above
+        # (e.g. Anthropic deprecating it for a given Claude generation);
+        # unlike temperature, litellm binds top_p as a fixed kwarg below, so
+        # None (which litellm/the SDK treats as "omit from request") is used
         # instead of popping it from `kwargs`.
         top_p = (
             None
-            if (
-                self.config.model in CLAUDE_NO_TEMPERATURE_MODELS
-                or self.config.model.split('/')[-1] in CLAUDE_NO_TEMPERATURE_MODELS
-            )
+            if not supports_sampling_params(self.config.model)
             else self.config.top_p
         )
 
@@ -287,7 +211,7 @@ class LLM(RetryMixin, DebugMixin):
                 kwargs['messages'] = messages
 
                 # add stop words if the model supports it
-                if self.config.model not in MODELS_WITHOUT_STOP_WORDS:
+                if supports_stop_words(self.config.model):
                     kwargs['stop'] = STOP_WORDS
 
                 mock_fncall_tools = kwargs.pop('tools')
@@ -540,11 +464,7 @@ class LLM(RetryMixin, DebugMixin):
 
         # Initialize function calling capability
         # Check if model name is in our supported list
-        model_name_supported = (
-            self.config.model in FUNCTION_CALLING_SUPPORTED_MODELS
-            or self.config.model.split('/')[-1] in FUNCTION_CALLING_SUPPORTED_MODELS
-            or any(m in self.config.model for m in FUNCTION_CALLING_SUPPORTED_MODELS)
-        )
+        model_name_supported = supports_function_calling_by_default(self.config.model)
 
         # Handle native_tool_calling user-defined configuration
         if self.config.native_tool_calling is None:
@@ -590,10 +510,7 @@ class LLM(RetryMixin, DebugMixin):
         """
         return (
             self.config.caching_prompt is True
-            and (
-                self.config.model in CACHE_PROMPT_SUPPORTED_MODELS
-                or self.config.model.split('/')[-1] in CACHE_PROMPT_SUPPORTED_MODELS
-            )
+            and supports_prompt_cache(self.config.model)
             # We don't need to look-up model_info, because only Anthropic models needs the explicit caching breakpoint
         )
 
