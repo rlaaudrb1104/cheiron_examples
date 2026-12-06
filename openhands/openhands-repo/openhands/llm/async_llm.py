@@ -6,8 +6,11 @@ from litellm import acompletion as litellm_acompletion
 
 from openhands.core.exceptions import UserCancelledError
 from openhands.core.logger import openhands_logger as logger
-from openhands.llm.llm import LLM, LLM_RETRY_EXCEPTIONS
-from openhands.llm.model_features import supports_reasoning_effort
+from openhands.llm.llm import (
+    LLM,
+    LLM_RETRY_EXCEPTIONS,
+    REASONING_EFFORT_SUPPORTED_MODELS,
+)
 from openhands.utils.shutdown_listener import should_continue
 
 
@@ -60,7 +63,7 @@ class AsyncLLM(LLM):
                 messages = kwargs['messages']
 
             # Set reasoning effort for models that support it
-            if supports_reasoning_effort(self.config.model):
+            if self.config.model.lower() in REASONING_EFFORT_SUPPORTED_MODELS:
                 kwargs['reasoning_effort'] = self.config.reasoning_effort
 
             # ensure we work with a list of messages
